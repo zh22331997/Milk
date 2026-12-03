@@ -3048,6 +3048,17 @@
             )
           : '';
 
+      const payment = order.payment;
+      const pendingPayment = payment === null;
+      const credit = payment ? payment.creditApplied : 0;
+      const payable = payment ? payment.amountPayable : order.amount;
+      const noPaymentDue = credit > 0 && payable === 0;
+      const paymentRows = (credit > 0 || pendingPayment)
+        ? receiptRow('本次訂購金額', formatMoney(order.amount)) +
+          (credit > 0 ? receiptRow('可折抵', formatMoney(credit)) +
+            '<small>（若不清楚折抵原因可在LINE上詢問）</small>' : '')
+        : '';
+
       section.innerHTML = `
         <div class="receipt receipt-simple">
           <div class="success-mark">
@@ -3067,7 +3078,7 @@
 
           <div id="paymentInfoSection" class="payment-alert" tabindex="-1">
             <span class="payment-alert-title">⚠️ 繳費重要提醒</span>
-            ${escapeHtml(order.paymentNotice || '乳品、餐費及學費的收費單，將統一於每月25日左右發放。家長也可以先截圖此畫面，依畫面資訊繳費。若選擇將多筆費用合併轉帳，回報轉帳帳號末五碼時，請一併告知繳納的費用項目（乳品、餐費或學費），我們可以更快為您核對款項。感謝您的配合！')}
+            ${escapeHtml(pendingPayment ? '訂購已完成。可折抵餘額待確認，請等候校方確認繳費金額後再付款。' : noPaymentDue ? '本次已由帳戶餘額全額折抵，無須付款。請截圖保存訂購資訊。' : order.paymentNotice || '乳品、餐費及學費的收費單，將統一於每月25日左右發放。家長也可以先截圖此畫面，依畫面資訊繳費。若選擇將多筆費用合併轉帳，回報轉帳帳號末五碼時，請一併告知繳納的費用項目（乳品、餐費或學費），我們可以更快為您核對款項。感謝您的配合！')}
           </div>
 
           <div class="success-main">
@@ -3110,15 +3121,11 @@
             }
           </div>
 
+          ${paymentRows}
           <div class="success-amount">
-            <span>
-              應繳金額
-            </span>
-
+            <span>${credit > 0 ? '本次只需繳交' : '本次應繳金額'}</span>
             <strong>
-              ${formatMoney(
-                order.amount
-              )}
+              ${pendingPayment ? '待確認' : formatMoney(payable)}
             </strong>
           </div>
 
