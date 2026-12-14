@@ -4,6 +4,7 @@
   <base target="_top">
 
   <meta charset="UTF-8">
+  <meta name="milk-test-revision" content="17A-submit-state-20261214">
 
   <meta
     name="viewport"
@@ -1264,7 +1265,7 @@
               class="notice"
             ></div>
 
-            <div id="submitError" class="notice error" hidden></div>
+            <div id="submitError" class="notice error" role="alert" hidden></div>
 
             <button
               id="submitBtn"
@@ -2619,13 +2620,34 @@
         sessionStorage.setItem(testPendingKey, JSON.stringify(pending));
       } catch (e) { console.warn('送單識別碼清理失敗', e); }
     }
+    const submitLabel = '確認並送出訂購';
+    let orderInFlight = false;
+
+    function paintSubmitState() {
+      const button = document.getElementById('submitBtn');
+      button.disabled = orderInFlight || !appData?.status?.canOrder;
+      button.textContent = orderInFlight ? '送出中……' : submitLabel;
+      button.setAttribute('aria-busy', String(orderInFlight));
+    }
+
+    function showSubmitError(text) {
+      const box = document.getElementById('submitError');
+      box.textContent = text;
+      box.hidden = !text;
+    }
+
     async function submitOrder(event) {
       event.preventDefault();
-      if (document.getElementById('submitBtn').disabled || !appData?.status?.canOrder) return;
-      if (document.getElementById('studentName').value.trim() !== '測試學生') { alert('測試版只允許「測試學生」。'); return; }
-      if (!validateForm()) {
+      if (orderInFlight || !appData?.status?.canOrder) return;
+      paintSubmitState();
+      showSubmitError('');
+      const nameField = document.getElementById('studentName');
+      if (nameField.value.trim() !== '測試學生') {
+        showSubmitError('測試版只允許使用「測試學生」這個虛構姓名。');
+        nameField.focus();
         return;
       }
+      if (!validateForm()) return;
 
       const selectedRotationCodes = [
         ...document
@@ -2733,58 +2755,25 @@
         return;
       }
 
-      const button =
-        document.getElementById(
-          'submitBtn'
-        );
-
-      const errorBox = document.getElementById('submitError');
-      errorBox.hidden = true;
-      errorBox.textContent = '';
-
-      button.disabled = true;
-      button.textContent =
-        '送出中……';
-
-      try { payload.requestToken = await getTestRequestToken(payload); }
-      catch (error) { button.disabled = false; button.textContent = '確認並送出訂購'; errorBox.textContent = error.message; errorBox.hidden = false; return; }
-      callGas(
-        'submit-test',
-        payload,
-        90000
-      )
-        .then(
-          result => {
-            if (!result || result.success !== true || !result.order || !result.order.orderNumber) throw new Error('後端尚未確認訂單成功，請先查詢。');
-            showSuccess(result);
-            clearTestRequestToken(payload.requestToken);
-          }
-        )
-        .catch(
-          error => {
-            button.disabled =
-              false;
-
-            button.textContent =
-              '確認並送出訂購';
-
-            const errorBox =
-              document.getElementById(
-                'submitError'
-              );
-
-            errorBox.textContent =
-              error.message ||
-              '送出失敗，請稍後再試。';
-
-            errorBox.hidden = false;
-
-            errorBox.scrollIntoView({
-              behavior: 'smooth',
-              block: 'center'
-            });
-          }
-        );
+      orderInFlight = true;
+      paintSubmitState();
+      try {
+        payload.requestToken = await getTestRequestToken(payload);
+        const result = await callGas('submit-test', payload, 90000);
+        if (!result || result.success !== true || !result.order?.orderNumber) {
+          throw new Error('後端尚未確認訂單成功，請先查詢。');
+        }
+        showSuccess(result);
+        clearTestRequestToken(payload.requestToken);
+      } catch (error) {
+        showSubmitError(error?.message || '送出失敗，請先查詢訂購紀錄。');
+        document.getElementById('submitError').scrollIntoView({
+          behavior: 'smooth', block: 'center'
+        });
+      } finally {
+        orderInFlight = false;
+        paintSubmitState();
+      }
     }
 
     function validateForm() {
@@ -3080,6 +3069,7 @@
       setOrderFormEnabled(
         appData.status.canOrder
       );
+      paintSubmitState();
 
       document
         .querySelectorAll(
