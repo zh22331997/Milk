@@ -1273,6 +1273,7 @@
             >
               確認並送出訂購
             </button>
+            <p id="submitWait" class="notice" role="status" hidden>訂單處理中，可能需要等候約 30 秒。請勿關閉或重新整理頁面。</p>
           </section>
         </form>
 
@@ -2627,6 +2628,7 @@
       button.disabled = orderInFlight || !appData?.status?.canOrder;
       button.textContent = orderInFlight ? '送出中……' : submitLabel;
       button.setAttribute('aria-busy', String(orderInFlight));
+      document.getElementById('submitWait').hidden = !orderInFlight;
     }
 
     function showSubmitError(text) {
