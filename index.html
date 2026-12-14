@@ -4,6 +4,7 @@
   <base target="_top">
 
   <meta charset="UTF-8">
+  <meta name="milk-release" content="jan2027-ordering-1214">
 
   <meta
     name="viewport"
@@ -1263,7 +1264,7 @@
               class="notice"
             ></div>
 
-            <div id="submitError" class="notice error" hidden></div>
+            <div id="submitError" class="notice error" role="alert" hidden></div>
 
             <button
               id="submitBtn"
@@ -1774,8 +1775,7 @@
         )
         .forEach(
           element => {
-            element.disabled =
-              !enabled;
+            element.disabled = !enabled || (element.matches('[data-date]') && !new Set(appData.period.allowedDates || []).has(element.dataset.date)) || element.classList.contains('blank');
           }
         );
     }
@@ -1808,183 +1808,35 @@
     }
 
     function renderCalendar() {
-      const [
-        year,
-        month
-      ] =
-        appData
-          .period
-          .targetMonth
-          .split('-')
-          .map(Number);
-
-      const firstDay =
-        new Date(
-          year,
-          month - 1,
-          1
-        );
-
-      const lastDay =
-        new Date(
-          year,
-          month,
-          0
-        ).getDate();
-
-      const blockedDates =
-        new Set(
-          appData.blockedDates
-        );
-
-      const weekDays = [
-        '一',
-        '二',
-        '三',
-        '四',
-        '五',
-        '六',
-        '日'
-      ];
-
-      document.getElementById(
-        'calendarTitle'
-      ).textContent =
-        `${year} 年 ${month} 月配送日期`;
-
-      const cells =
-        weekDays.map(
-          day => `
-            <div class="weekday">
-              ${day}
-            </div>
-          `
-        );
-
-      const mondayOffset =
-        (
-          firstDay.getDay() +
-          6
-        ) % 7;
-
-      for (
-        let index = 0;
-        index < mondayOffset;
-        index += 1
-      ) {
-        cells.push(`
-          <button
-            class="calendar-day blank"
-            type="button"
-            disabled
-          ></button>
-        `);
-      }
-
-      for (
-        let day = 1;
-        day <= lastDay;
-        day += 1
-      ) {
-        const dateKey =
-          `${year}-${
-            String(month)
-              .padStart(
-                2,
-                '0'
-              )
-          }-${
-            String(day)
-              .padStart(
-                2,
-                '0'
-              )
-          }`;
-
-        const date =
-          new Date(
-            year,
-            month - 1,
-            day
-          );
-
-        const weekDay =
-          date.getDay();
-
-        const isWeekend =
-          weekDay === 0 ||
-          weekDay === 6;
-
-        const isBlocked =
-          blockedDates.has(
-            dateKey
-          );
-
-        const disabled =
-          isWeekend ||
-          isBlocked;
-
-        const title =
-          isWeekend
-            ? '週末不配送'
-            : isBlocked
-              ? '不配送日期'
-              : '';
-
-        cells.push(`
-          <button
-            type="button"
-            class="calendar-day${
-              disabled
-                ? ' disabled'
-                : ''
-            }"
-            data-date="${dateKey}"
-            ${
-              disabled
-                ? 'disabled'
-                : ''
-            }
-            title="${escapeAttr(
-              title
-            )}"
-          >
-            ${day}
-          </button>
-        `);
-      }
-
-      document.getElementById(
-        'calendarGrid'
-      ).innerHTML =
-        cells.join('');
-
-      document
-        .getElementById(
-          'calendarGrid'
-        )
-        .querySelectorAll(
-          '[data-date]'
-        )
-        .forEach(
-          button => {
-            button.addEventListener(
-              'click',
-              () => {
-                toggleDate(
-                  button.dataset.date,
-                  button
-                );
-              }
-            );
-          }
-        );
+      const period = appData.period;
+      const months = period.calendarMonths || [period.targetMonth];
+      const allowed = new Set(period.allowedDates || []);
+      const grid = document.getElementById('calendarGrid');
+      document.getElementById('calendarTitle').textContent = months.length > 1 ? '本期跨月配送日期' : '本期配送日期';
+      grid.innerHTML = months.map(key => {
+        const [year, month] = key.split('-').map(Number);
+        const offset = (new Date(year, month - 1, 1).getDay() + 6) % 7;
+        const last = new Date(year, month, 0).getDate();
+        const cells = [`<div style="grid-column:1/-1;font-weight:900;margin-top:10px">${year} 年 ${month} 月</div>`];
+        ['一','二','三','四','五','六','日'].forEach(day => cells.push(`<div class="weekday">${day}</div>`));
+        for (let i = 0; i < offset; i++) cells.push('<button class="calendar-day blank" type="button" disabled></button>');
+        for (let day = 1; day <= last; day++) {
+          const dateKey = `${key}-${String(day).padStart(2, '0')}`;
+          const disabled = !allowed.has(dateKey);
+          cells.push(`<button type="button" class="calendar-day${disabled ? ' disabled' : ''}${selectedDates.has(dateKey) ? ' selected' : ''}" data-date="${dateKey}" ${disabled ? 'disabled' : ''} title="${disabled ? '不配送日期' : ''}">${day}</button>`);
+        }
+        return `<div class="calendar-grid" style="grid-column:1/-1">${cells.join('')}</div>`;
+      }).join('');
+      grid.querySelectorAll('[data-date]:not([disabled])').forEach(button => {
+        button.addEventListener('click', () => toggleDate(button.dataset.date, button));
+      });
     }
 
     function toggleDate(
       dateKey,
       button
     ) {
+      if (!appData.status.canOrder || !appData.period.allowedDates.includes(dateKey)) return;
       if (
         selectedDates.has(
           dateKey
@@ -2743,12 +2595,52 @@
       }
     }
 
-    function submitOrder(event) {
-      event.preventDefault();
+    const orderPendingKey = 'milk-order-v1:' + GAS_ENDPOINT;
+    async function getOrderRequestToken(payload) {
+      if (!window.crypto?.subtle || !window.crypto?.getRandomValues) throw new Error('瀏覽器不支援安全識別碼，請使用 HTTPS 網頁。');
+      const canonical = JSON.stringify({...payload, targetMonth: appData.period.targetMonth,
+        studentName: payload.studentName.trim().replace(/\s+/g,''),
+        englishName: payload.englishName.trim(), note: payload.note.trim(),
+        selectedDates: [...payload.selectedDates].sort(), selectedRotationCodes: [...payload.selectedRotationCodes].sort()});
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+      const signature = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
+      let pending = {};
+      try { pending = JSON.parse(sessionStorage.getItem(orderPendingKey) || '{}') || {}; } catch (e) { throw new Error('無法讀取送單保護紀錄，請先查詢訂購。'); }
+      if (pending[signature]) return pending[signature];
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2,'0')).join('');
+      pending[signature] = token;
+      sessionStorage.setItem(orderPendingKey, JSON.stringify(pending));
+      return token;
+    }
+    function clearOrderRequestToken(token) {
+      try {
+        const pending = JSON.parse(sessionStorage.getItem(orderPendingKey) || '{}');
+        for (const key of Object.keys(pending)) if (pending[key] === token) delete pending[key];
+        sessionStorage.setItem(orderPendingKey, JSON.stringify(pending));
+      } catch (e) { console.warn('送單識別碼清理失敗', e); }
+    }
+    const submitLabel = '確認並送出訂購';
+    let orderInFlight = false;
 
-      if (!validateForm()) {
-        return;
-      }
+    function paintSubmitState() {
+      const button = document.getElementById('submitBtn');
+      button.disabled = orderInFlight || !appData?.status?.canOrder;
+      button.textContent = orderInFlight ? '送出中……' : submitLabel;
+      button.setAttribute('aria-busy', String(orderInFlight));
+    }
+
+    function showSubmitError(text) {
+      const box = document.getElementById('submitError');
+      box.textContent = text;
+      box.hidden = !text;
+    }
+
+    async function submitOrder(event) {
+      event.preventDefault();
+      if (orderInFlight || !appData?.status?.canOrder) return;
+      paintSubmitState();
+      showSubmitError('');
+      if (!validateForm()) return;
 
       const selectedRotationCodes = [
         ...document
@@ -2801,17 +2693,12 @@
 
         orderType,
 
-        selectedDates: [
-          ...selectedDates
-        ].sort(),
+        selectedDates: orderType === '自選配送日期' ? [...selectedDates].sort() : [],
 
         note:
           document.getElementById(
             'note'
-          ).value,
-
-        requestToken:
-          `${Date.now()}-${Math.random().toString(36).slice(2)}`
+          ).value
       };
 
       const dayCount =
@@ -2861,54 +2748,25 @@
         return;
       }
 
-      const button =
-        document.getElementById(
-          'submitBtn'
-        );
-
-      const errorBox = document.getElementById('submitError');
-      errorBox.hidden = true;
-      errorBox.textContent = '';
-
-      button.disabled = true;
-      button.textContent =
-        '送出中……';
-
-      callGas(
-        'submit',
-        payload,
-        45000
-      )
-        .then(
-          result => {
-            showSuccess(result);
-          }
-        )
-        .catch(
-          error => {
-            button.disabled =
-              false;
-
-            button.textContent =
-              '確認並送出訂購';
-
-            const errorBox =
-              document.getElementById(
-                'submitError'
-              );
-
-            errorBox.textContent =
-              error.message ||
-              '送出失敗，請稍後再試。';
-
-            errorBox.hidden = false;
-
-            errorBox.scrollIntoView({
-              behavior: 'smooth',
-              block: 'center'
-            });
-          }
-        );
+      orderInFlight = true;
+      paintSubmitState();
+      try {
+        payload.requestToken = await getOrderRequestToken(payload);
+        const result = await callGas('submit', payload, 90000);
+        if (!result || result.success !== true || !result.order?.orderNumber) {
+          throw new Error('後端尚未確認訂單成功，請先查詢。');
+        }
+        showSuccess(result);
+        clearOrderRequestToken(payload.requestToken);
+      } catch (error) {
+        showSubmitError(error?.message || '送出失敗，請先查詢訂購紀錄。');
+        document.getElementById('submitError').scrollIntoView({
+          behavior: 'smooth', block: 'center'
+        });
+      } finally {
+        orderInFlight = false;
+        paintSubmitState();
+      }
     }
 
     function validateForm() {
@@ -3204,6 +3062,7 @@
       setOrderFormEnabled(
         appData.status.canOrder
       );
+      paintSubmitState();
 
       document
         .querySelectorAll(
